@@ -65,16 +65,14 @@ const texLoader = new THREE.TextureLoader(manager);
 const loadTex = (url, srgb = true) => new Promise((res, rej) => texLoader.load(url, t => { if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); res(t); }, undefined, rej));
 
 const frontTex = loadTex(BASE + 'img/front.jpg');
-const sideTex = loadTex(BASE + 'img/side.jpg');
 const frontDep = loadTex(BASE + 'img/front-depth.png', false);
-const sideDep = loadTex(BASE + 'img/side-depth.png', false);
 const stickerTex = Object.fromEntries(stickers.map(s => [s.id, null]));
 const stickerLoads = Object.keys(stickerTex).map(id => loadTex(`${BASE}img/stickers/${id}.png`).then(t => { stickerTex[id] = t; }));
 
 /* ---------- 2.5D character ----------
    Two painted portraits (front + profile) are each lifted into a relief using a depth map
-   (Depth Anything V2), cut out by the same map, and lit softly. The camera orbits a little
-   around the front card; for the profile it crossfades to the side card, which faces +X.
+   (Depth Anything V2), cut out by the same map, and lit softly. Motion budget: the camera
+   only ever glances (|yaw| <= 0.24 rad incl. cursor), so the relief never breaks into 2D.
    World units = image px / 1000, Y = 0 at the eye line. */
 const IMG_W = 1086, IMG_H = 1448;
 const cards = {};
@@ -122,6 +120,15 @@ function buildCard({ col, dep, mirror, cx, cy, S, ref, bulge, rx, eyes }) {
       for (let i = 0; i < gw; i++) { const k = j * gw + i; z[k] = z[k] * (1 - wl) + hv[k] * 0.45 * wl; }
     }
   }
+  // slope limit: turn depth cliffs (hair->neck, jaw->neck) into short ramps, no stretched walls
+  for (let pass = 0; pass < 24; pass++) {
+    const MAXD = 0.012;
+    for (let j = 1; j < gh - 1; j++) for (let i = 1; i < gw - 1; i++) {
+      const k = j * gw + i; let lo = -Infinity;
+      for (const kk of [k - 1, k + 1, k - gw, k + gw]) lo = Math.max(lo, z[kk] - MAXD);
+      if (z[k] < lo) z[k] = lo;
+    }
+  }
   // soften stair steps
   for (let pass = 0; pass < 2; pass++) {
     const t = z.slice();
@@ -150,19 +157,18 @@ function buildCard({ col, dep, mirror, cx, cy, S, ref, bulge, rx, eyes }) {
   g.setIndex(idx); g.computeVertexNormals();
   const mat = new THREE.ShaderMaterial({
     defines: eyes ? { EYES: 1 } : {},
-    uniforms: { tC: { value: col }, tD: { value: dep }, uVis: { value: 1 }, uBg: { value: new THREE.Color('#f4c9a8') }, uLook: { value: lookS } },
+    uniforms: { tC: { value: col }, tD: { value: dep }, uBg: { value: new THREE.Color('#f4c9a8') }, uLook: { value: lookS } },
     vertexShader: /* glsl */`
       varying vec2 vUv; varying vec3 vP; varying vec3 vWN;
       void main(){ vUv = uv; vP = position; vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D tC; uniform sampler2D tD; uniform float uVis; uniform vec3 uBg; uniform vec2 uLook;
+      uniform sampler2D tC; uniform sampler2D tD; uniform vec3 uBg; uniform vec2 uLook;
       varying vec2 vUv; varying vec3 vP; varying vec3 vWN;
       void main(){
         // dithered crossfade between the two portraits (full coverage at every step)
-        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        if (uVis < 0.999 && ign > uVis) discard;
-        float m = smoothstep(0.22, 0.3, texture2D(tD, vUv).r);
-        if (m < 0.5) discard;
+        // soft cut-out edge: alpha-to-coverage antialiases the silhouette instead of stair-stepping
+        float m = smoothstep(0.2, 0.3, texture2D(tD, vUv).r);
+        if (m < 0.02) discard;
         vec2 uv = vUv;
         #ifdef EYES
         // eyes follow the cursor: slide what is inside each eye opening, pinned at the lids
@@ -179,24 +185,20 @@ function buildCard({ col, dep, mirror, cx, cy, S, ref, bulge, rx, eyes }) {
         float l = 0.9 + 0.12 * dot(normalize(vWN), normalize(vec3(0.35, 0.5, 0.8)));
         col *= l;
         col = mix(col, uBg, smoothstep(-0.48, -0.84, vP.y));
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, m);
         #include <colorspace_fragment>
       }`,
   });
+  mat.alphaToCoverage = true;
   const mesh = new THREE.Mesh(g, mat);
   mesh.frustumCulled = false;
   return mesh;
 }
 
-function makeHead(tF, tS, dF, dS) {
+function makeHead(tF, dF) {
   cards.front = buildCard({ col: tF, dep: dF, mirror: false, cx: 543, cy: 533, S: 0.62, ref: 0.78, bulge: 0.1, rx: 0.42, eyes: true });
   headMat = cards.front.material;
   headGroup.add(cards.front);
-  // profile: mirrored so the nose points the way the camera turns; its card faces +X
-  cards.side = buildCard({ col: tS, dep: dS, mirror: true, cx: 596, cy: 530, S: 0.5, ref: 0.6, bulge: 0, rx: 1 });
-  const sg = new THREE.Group(); sg.rotation.y = Math.PI / 2; sg.position.x = 0.02; sg.add(cards.side);
-  headGroup.add(sg);
-  cards.sideGroup = sg;
   headGroup.updateMatrixWorld(true);
 }
 
@@ -215,7 +217,7 @@ function placeStickers() {
     if (def.view === 'front') { o = new THREE.Vector3(def.a, def.b, 3); d = new THREE.Vector3(0, 0, -1); U = new THREE.Vector3(1, 0, 0); }
     else { o = new THREE.Vector3(3, def.b, def.a); d = new THREE.Vector3(-1, 0, 0); U = new THREE.Vector3(0, 0, -1); }
     V = new THREE.Vector3(0, 1, 0);
-    const target = def.view === 'front' ? cards.front : cards.side;
+    const target = cards.front;
     const c = hitAt(target, o, d);
     if (!c) { console.warn('sticker missed head:', def.id); continue; }
     const sU = w * 0.4, sV = h * 0.4;
@@ -297,7 +299,8 @@ function frame(ts) {
   else if (aspect < 1.3) { dist *= 1.2; sx *= 0.6; }
   else sx *= clamp(aspect / 1.78, 0.8, 1.15) * clamp(dist / 2.5, 0.75, 1.4);
   dist *= lerp(1.35, 1, ie);
-  yaw += lerp(-0.22, 0, ie);
+  yaw += lerp(-0.1, 0, ie);
+  yaw = clamp(yaw, -0.22, 0.22);
   if (cam.fov !== curFov) { camera.fov = cam.fov; curFov = cam.fov; camera.updateProjectionMatrix(); }
   tx -= Math.cos(yaw) * sx; tz += Math.sin(yaw) * sx;
   const cp = Math.cos(pitch);
@@ -306,21 +309,18 @@ function frame(ts) {
 
   smx += (mx - smx) * (1 - Math.exp(-dt * 4)); smy += (my - smy) * (1 - Math.exp(-dt * 4));
   const close = clamp(1 - (3.2 - dist) / 2.2, 0, 1);
-  pivot.rotation.y = smx * 0.1 * (1 - close * 0.6) + Math.sin(t * 0.6) * 0.025;
-  pivot.rotation.x = smy * 0.07 * (1 - close * 0.6) + Math.sin(t * 0.8 + 1) * 0.008;
-  pivot.position.y = -0.42 + Math.sin(t * 1.4) * 0.004;
+  // tiny cursor glance + idle breath; total visible turn stays within +-0.24 rad
+  const ry = smx * 0.05 * (1 - close * 0.5) + Math.sin(t * 0.6) * 0.012;
+  pivot.rotation.y = clamp(yaw + ry, -0.24, 0.24) - yaw;
+  pivot.rotation.x = smy * 0.035 * (1 - close * 0.5) + Math.sin(t * 0.8 + 1) * 0.004;
+  pivot.position.y = -0.42 + Math.sin(t * 1.4) * 0.003;
 
   // palette
   const bgHex = '#' + bgNow.getHexString();
   document.body.style.background = bgHex;
   root.style.setProperty('--fg', '#' + inkNow.getHexString());
   if (headMat) {
-    cards.front.material.uniforms.uBg.value.copy(bgNow); cards.side.material.uniforms.uBg.value.copy(bgNow);
-    // which portrait: the profile takes over as the camera swings past ~40 degrees
-    const yawNow = yaw + pivot.rotation.y;
-    const sv = smoother(clamp((yawNow - 0.62) / 0.36, 0, 1));
-    cards.side.material.uniforms.uVis.value = sv; cards.front.material.uniforms.uVis.value = 1 - sv;
-    cards.front.visible = sv < 0.999; cards.side.visible = sv > 0.001;
+    headMat.uniforms.uBg.value.copy(bgNow);
     // eyes: aim at the cursor relative to where the eyes are on screen
     tmpE.set(0, 0, 0.3); headGroup.localToWorld(tmpE); tmpE.project(camera);
     look.set(clamp((mx - tmpE.x) * 1.1, -1, 1) * 12, clamp((my + tmpE.y) * 1.1, -1, 1) * 5);
@@ -396,9 +396,9 @@ $$('a[href^="#"]').forEach(a => a.addEventListener('click', ev => {
 /* ---------- boot ---------- */
 (async () => {
   try {
-    const [tF, tS, dF, dS] = await Promise.all([frontTex, sideTex, frontDep, sideDep]);
+    const [tF, dF] = await Promise.all([frontTex, frontDep]);
     await Promise.all(stickerLoads);
-    makeHead(tF, tS, dF, dS);
+    makeHead(tF, dF);
     placeStickers();
     resize();
     window.addEventListener('load', measure);

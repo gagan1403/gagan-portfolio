@@ -38,8 +38,12 @@ a{color:inherit}
 h2{font-family:var(--display);font-variation-settings:'opsz' 144,'SOFT' 100,'WONK' 1;font-weight:800;font-size:clamp(2.1rem,4.6vw,4.4rem);line-height:.98;letter-spacing:-.025em;margin-bottom:.55em}
 h2 em{font-style:italic;font-weight:900;color:var(--accent)}
 #work h2 em{color:var(--yellow)}
-#contact .copy{max-width:min(640px,46vw)}
-#contact h2{font-size:clamp(2.8rem,6.4vw,6.8rem)}
+/* contact: the head rests centred (hero pose); copy flanks it left and right */
+#contact{min-height:100vh;min-height:100dvh}
+#contact .copy{max-width:none;width:100%;display:flex;justify-content:space-between;align-items:center;gap:4vw}
+#contact .c-left{max-width:34vw}
+#contact h2{font-size:clamp(2.6rem,5.2vw,5.6rem)}
+#contact .contact-row{flex-direction:column;align-items:flex-end;max-width:30vw;margin-top:0}
 #contact h2 em{color:#111;-webkit-text-stroke:0;background:#fffaf0;padding:0 .12em;border-radius:.12em;display:inline-block;transform:rotate(-2deg)}
 .copy p{margin-bottom:1em;max-width:46ch}
 .sec.center .copy p{margin-inline:auto}
@@ -92,7 +96,9 @@ footer{position:absolute;bottom:3vh;left:0;right:0;text-align:center;font-weight
   .sec{align-items:flex-end;padding:12vh 16px 5vh;min-height:112vh;min-height:112svh}
   #hero{min-height:100svh}
   .scroll-cue{display:none}
-  #contact .copy{max-width:100%}
+  #contact .copy{max-width:100%;display:block}
+  #contact .c-left{max-width:100%}
+  #contact .contact-row{flex-direction:row;align-items:flex-start;max-width:100%;margin-top:1.2em}
   #contact{min-height:100svh}
   .sec.right,.sec.left{justify-content:flex-start}
   .copy{max-width:100%;background:rgba(255,250,240,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:3px solid #111;border-radius:22px;padding:20px 20px 12px;color:#1b1a17;box-shadow:5px 5px 0 #111}

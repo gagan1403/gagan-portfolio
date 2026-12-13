@@ -35,15 +35,15 @@ export const content = {
 // sx = screen shift: positive pushes the head to the right of the frame (away from left-side copy).
 export const beats = [
   { id: 'hero',    bg: '#f4c9a8', ink: '#1b1a17', yaw: 0.0,   pitch: 0.02,  dist: 3.9,  tx: 0, ty: -0.2,  tz: 0,    sx: 0,     fov: 28 },
-  { id: 'about',   bg: '#f7dca8', ink: '#1b1a17', yaw: -0.26, pitch: 0.05,  dist: 2.9,  tx: 0, ty: -0.08, tz: 0,    sx: -0.42, fov: 28 },
-  { id: 'edu',     bg: '#b9d3e6', ink: '#14202b', yaw: -0.22, pitch: -0.04, dist: 1.8,  tx: 0, ty: -0.14, tz: 0.12, sx: -0.38, fov: 28 },
-  { id: 'skills',  bg: '#cfe0b0', ink: '#1d2412', yaw: 0.28,  pitch: 0.1,   dist: 1.85, tx: 0, ty: 0.12,  tz: 0.12, sx: 0.36,  fov: 28 },
-  { id: 'tools',   bg: '#e3d4f0', ink: '#1e1626', yaw: 0.2,   pitch: 0.12,  dist: 1.7,  tx: 0, ty: 0.14,  tz: 0.12, sx: 0.34,  fov: 28 },
-  { id: 'work',    bg: '#1f4a4a', ink: '#fffaf0', yaw: 1.57,  pitch: 0.0,   dist: 2.7,  tx: 0, ty: -0.06, tz: 0.06, sx: 0.3,   fov: 28, mDist: 1.55, mTy: -0.42 },
-  { id: 'contact', bg: '#ffd81a', ink: '#111111', yaw: 0.06,  pitch: 0.0,   dist: 3.6,  tx: 0, ty: -0.3,  tz: 0,    sx: -0.55, fov: 28 },
+  { id: 'about',   bg: '#f7dca8', ink: '#1b1a17', yaw: -0.18, pitch: 0.04,  dist: 2.9,  tx: 0, ty: -0.08, tz: 0,    sx: -0.42, fov: 28 },
+  { id: 'edu',     bg: '#b9d3e6', ink: '#14202b', yaw: -0.2,  pitch: -0.03, dist: 1.8,  tx: 0, ty: -0.14, tz: 0.12, sx: -0.38, fov: 28 },
+  { id: 'skills',  bg: '#cfe0b0', ink: '#1d2412', yaw: 0.18,  pitch: 0.08,  dist: 1.85, tx: 0, ty: 0.12,  tz: 0.12, sx: 0.36,  fov: 28 },
+  { id: 'tools',   bg: '#e3d4f0', ink: '#1e1626', yaw: 0.14,  pitch: 0.1,   dist: 1.7,  tx: 0, ty: 0.14,  tz: 0.12, sx: 0.34,  fov: 28 },
+  { id: 'work',    bg: '#1f4a4a', ink: '#fffaf0', yaw: 0.2,   pitch: 0.0,   dist: 2.2,  tx: 0, ty: -0.1,  tz: 0.1,  sx: 0.34,  fov: 28, mDist: 1.35, mTy: -0.5 },
+  { id: 'contact', bg: '#ffd81a', ink: '#111111', yaw: 0.0,   pitch: 0.02,  dist: 3.9,  tx: 0, ty: -0.2,  tz: 0,    sx: 0,     fov: 28 },
 ];
 
-// Stickers stuck to the head. view: 'front' rays along -Z at (a=X, b=Y); 'right' rays from +X at (a=Z, b=Y).
+// Stickers stuck to the portrait. view: 'front' rays along -Z at (a=X, b=Y).
 // on: [from, to] = the beat window in which the sticker is on the face. Outside it, it peels off.
 // Hero, About and Contact deliberately carry no stickers. w = width in head units. roll in degrees.
 const EDU = [1.55, 2.5], SKL = [2.55, 3.5], TLS = [3.55, 4.45], WRK = [4.55, 5.5];
@@ -64,8 +64,8 @@ export const stickers = [
   { id: 'tool-blender', view: 'front', a: -0.0,  b: 0.21, w: 0.085, roll: 5,  on: TLS },
   { id: 'tool-chatgpt', view: 'front', a:  0.1,  b: 0.22, w: 0.085, roll: -4, on: TLS },
   { id: 'tool-claude',  view: 'front', a:  0.2,  b: 0.2,  w: 0.085, roll: 6,  on: TLS },
-  // work: the three studios, clustered on the cheek in profile
-  { id: 'circus',  view: 'right', a: 0.16, b: -0.06, w: 0.19, roll: -4, on: WRK },
-  { id: 'digikit', view: 'right', a: 0.23, b: -0.2,  w: 0.11, roll: 6,  on: WRK },
-  { id: 'tpm',     view: 'right', a: 0.1,  b: -0.2,  w: 0.11, roll: -5, on: WRK },
+  // work: the three studios, clustered on the screen-right cheek
+  { id: 'circus',  view: 'front', a: 0.17, b: -0.105, w: 0.14, roll: -4, on: WRK },
+  { id: 'digikit', view: 'front', a: 0.135, b: -0.195, w: 0.08, roll: 6,  on: WRK },
+  { id: 'tpm',     view: 'front', a: 0.218, b: -0.19, w: 0.08, roll: -5, on: WRK },
 ];
