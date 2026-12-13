@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import '@fontsource-variable/fraunces/full.css';
 import '@fontsource/instrument-sans/500.css';
@@ -65,119 +64,176 @@ manager.onProgress = (_u, loaded, total) => { ldPct.textContent = Math.round((lo
 const texLoader = new THREE.TextureLoader(manager);
 const loadTex = (url, srgb = true) => new Promise((res, rej) => texLoader.load(url, t => { if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); res(t); }, undefined, rej));
 
-const headData = fetch(BASE + 'head/head.json').then(r => r.json());
 const frontTex = loadTex(BASE + 'img/front.jpg');
 const sideTex = loadTex(BASE + 'img/side.jpg');
+const frontDep = loadTex(BASE + 'img/front-depth.png', false);
+const sideDep = loadTex(BASE + 'img/side-depth.png', false);
 const stickerTex = Object.fromEntries(stickers.map(s => [s.id, null]));
 const stickerLoads = Object.keys(stickerTex).map(id => loadTex(`${BASE}img/stickers/${id}.png`).then(t => { stickerTex[id] = t; }));
 
-let headMesh = null, headMat = null;
+/* ---------- 2.5D character ----------
+   Two painted portraits (front + profile) are each lifted into a relief using a depth map
+   (Depth Anything V2), cut out by the same map, and lit softly. The camera orbits a little
+   around the front card; for the profile it crossfades to the side card, which faces +X.
+   World units = image px / 1000, Y = 0 at the eye line. */
+const IMG_W = 1086, IMG_H = 1448;
+const cards = {};
+let headMat = null; // front card material (eye uniforms live here)
 const decals = [];
 const raycaster = new THREE.Raycaster();
+const look = new THREE.Vector2(), lookS = new THREE.Vector2();
 
-function makeHead(data, tF, tS) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(data.pos, 3));
-  g.setIndex(data.idx);
-  g.computeVertexNormals();
-  const m = data.meta;
-  headMat = new THREE.ShaderMaterial({
-    defines: Object.assign({ DOWNK: params.get('down') || '1.0', EPSW: params.get('eps') || '0.01' }, params.get('debug') === 'weights' ? { DBG_W: 1 } : {}),
-    uniforms: {
-      tF: { value: tF }, tS: { value: tS },
-      fInfo: { value: new THREE.Vector4(m.front.x0, m.front.y0, m.front.w, m.front.h) },
-      sInfo: { value: new THREE.Vector4(m.side.z0, m.side.dy, m.side.w, m.side.h) },
-      SC: { value: m.scale }, uBg: { value: new THREE.Color('#f4c9a8') },
-    },
-    vertexShader: /* glsl */`
-      varying vec3 vP; varying vec3 vN; varying vec3 vWN;
-      void main(){ vP = position; vN = normal; vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: /* glsl */`
-      uniform sampler2D tF; uniform sampler2D tS; uniform vec4 fInfo; uniform vec4 sInfo; uniform float SC; uniform vec3 uBg;
-      varying vec3 vP; varying vec3 vN; varying vec3 vWN;
-      vec3 unbg(sampler2D t, vec2 uv, vec2 toC){
-        vec3 c = texture2D(t, uv).rgb;
-        for(int i=0;i<3;i++){
-          float mx = max(c.r,max(c.g,c.b)), mn = min(c.r,min(c.g,c.b));
-          float lum = dot(c, vec3(0.3,0.59,0.11));
-          float bgish = (1.0 - smoothstep(0.02,0.06,mx-mn)) * smoothstep(0.17,0.24,lum);
-          if(bgish < 0.5) break;
-          uv += toC * 0.006; c = texture2D(t, uv).rgb;
-        }
-        return c;
+function readDepth(tex, gw, gh) {
+  const c = document.createElement('canvas'); c.width = gw; c.height = gh;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(tex.image, 0, 0, gw, gh);
+  const px = x.getImageData(0, 0, gw, gh).data, d = new Float32Array(gw * gh);
+  for (let i = 0; i < d.length; i++) d[i] = px[i * 4] / 255;
+  return d;
+}
+
+function buildCard({ col, dep, mirror, cx, cy, S, ref, bulge, rx, eyes }) {
+  const step = 4, gw = Math.round(IMG_W / step) + 1, gh = Math.round(IMG_H / step) + 1;
+  const d = readDepth(dep, gw, gh);
+  const z = new Float32Array(gw * gh), fg = new Uint8Array(gw * gh);
+  for (let i = 0; i < d.length; i++) { fg[i] = d[i] > 0.2 ? 1 : 0; z[i] = S * (d[i] - ref); }
+  // pull background cells to the nearest subject depth so the cut edge has no stretched skirt
+  let known = fg.slice();
+  for (let pass = 0; pass < 14; pass++) {
+    const nk = known.slice();
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+      const k = j * gw + i; if (known[k]) continue;
+      let sum = 0, n = 0;
+      for (const [di, dj] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= gw || jj >= gh) continue;
+        const kk = jj * gw + ii; if (known[kk]) { sum += z[kk]; n++; }
       }
+      if (n) { z[k] = sum / n - 0.004; nk[k] = 1; }
+    }
+    known = nk;
+  }
+  for (let k = 0; k < z.length; k++) if (!known[k]) z[k] = -0.2;
+  // flatten the shirt/shoulders: their depth cliffs stretch when the card turns
+  {
+    const hv = z.slice();
+    for (let pass = 0; pass < 12; pass++) { const t = hv.slice(); for (let j = 1; j < gh - 1; j++) for (let i = 1; i < gw - 1; i++) { const k = j * gw + i; hv[k] = (t[k] * 2 + t[k - 1] + t[k + 1] + t[k - gw] + t[k + gw]) / 6; } }
+    for (let j = 0; j < gh; j++) {
+      const Y = (cy - j * step) / 1000, wl = Math.min(1, Math.max(0, (-0.42 - Y) / 0.16));
+      for (let i = 0; i < gw; i++) { const k = j * gw + i; z[k] = z[k] * (1 - wl) + hv[k] * 0.45 * wl; }
+    }
+  }
+  // soften stair steps
+  for (let pass = 0; pass < 2; pass++) {
+    const t = z.slice();
+    for (let j = 1; j < gh - 1; j++) for (let i = 1; i < gw - 1; i++) {
+      const k = j * gw + i;
+      z[k] = (t[k] * 4 + t[k - 1] + t[k + 1] + t[k - gw] + t[k + gw]) / 8;
+    }
+  }
+  const pos = new Float32Array(gw * gh * 3), uv = new Float32Array(gw * gh * 2);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const k = j * gw + i, sx = Math.min(IMG_W, i * step), sy = Math.min(IMG_H, j * step);
+    const X = (sx - cx) / 1000, Y = (cy - sy) / 1000;
+    const bz = bulge * Math.sqrt(Math.max(0, 1 - (X / rx) * (X / rx)));
+    pos[k * 3] = X; pos[k * 3 + 1] = Y; pos[k * 3 + 2] = z[k] + bz;
+    uv[k * 2] = (mirror ? IMG_W - sx : sx) / IMG_W; uv[k * 2 + 1] = 1 - sy / IMG_H;
+  }
+  const idx = [];
+  for (let j = 0; j < gh - 1; j++) for (let i = 0; i < gw - 1; i++) {
+    const a = j * gw + i, b = a + 1, c = a + gw, e = c + 1;
+    if (!(known[a] || known[b] || known[c] || known[e])) continue;
+    idx.push(a, c, b, b, c, e);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const mat = new THREE.ShaderMaterial({
+    defines: eyes ? { EYES: 1 } : {},
+    uniforms: { tC: { value: col }, tD: { value: dep }, uVis: { value: 1 }, uBg: { value: new THREE.Color('#f4c9a8') }, uLook: { value: lookS } },
+    vertexShader: /* glsl */`
+      varying vec2 vUv; varying vec3 vP; varying vec3 vWN;
+      void main(){ vUv = uv; vP = position; vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D tC; uniform sampler2D tD; uniform float uVis; uniform vec3 uBg; uniform vec2 uLook;
+      varying vec2 vUv; varying vec3 vP; varying vec3 vWN;
       void main(){
-        vec3 n = normalize(vN);
-        vec2 uf = vec2((vP.x*SC + fInfo.x)/fInfo.z, 1.0 - (fInfo.y - vP.y*SC)/fInfo.w);
-        float fy = fInfo.y - vP.y*SC;
-        float sy = fy < 300.0 ? fy : fy < 460.0 ? mix(300.0,468.0,(fy-300.0)/160.0) : fy < 530.0 ? mix(468.0,530.0,(fy-460.0)/70.0) : fy < 760.0 ? mix(530.0,735.0,(fy-530.0)/230.0) : fy < 995.0 ? mix(735.0,935.0,(fy-760.0)/235.0) : fy - 60.0;
-        vec2 us = vec2((vP.z*SC + sInfo.x)/sInfo.z, 1.0 - sy/sInfo.w);
-        // under-chin / under-jaw: reuse beard skin instead of the grey backdrop under the chin
-        float down = DOWNK * smoothstep(0.25, 0.7, -n.y) * smoothstep(-0.38, -0.44, vP.y) * smoothstep(-0.66, -0.56, vP.y);
-                float cxn = fInfo.x / fInfo.z; uf.x = cxn + (uf.x - cxn) * mix(1.0, 0.55, clamp(down,0.0,1.0));
-        vec3 cf = unbg(tF, uf, normalize(vec2(0.5,0.4) - uf));
-        vec3 cs = unbg(tS, us, normalize(vec2(0.45,0.4) - us));
-        vec2 nh = n.xz / max(length(n.xz), 1e-3);
-        float wf = pow(max(n.z,0.0), 4.0) + EPSW * pow(max(nh.y,0.0), 4.0) + down * 2.0;
-        float ws = pow(abs(n.x), 4.0) + EPSW * pow(abs(nh.x), 4.0) + 1e-5;
-        float wt = wf + ws;
-        vec3 proj = (cf*wf + cs*ws) / wt;
-        vec3 back = mix(vec3(0.012,0.011,0.015), vec3(0.018,0.018,0.085), smoothstep(-0.52,-0.7,vP.y));
-        float bm = smoothstep(0.05, -0.45, n.z) * (1.0 - smoothstep(0.35, 0.8, abs(n.x)));
-        vec3 col = mix(proj, back, bm);
-        #ifdef DBG_W
-        col = vec3(wf/wt, ws/wt, bm);
+        // dithered crossfade between the two portraits (full coverage at every step)
+        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (uVis < 0.999 && ign > uVis) discard;
+        float m = smoothstep(0.22, 0.3, texture2D(tD, vUv).r);
+        if (m < 0.5) discard;
+        vec2 uv = vUv;
+        #ifdef EYES
+        // eyes follow the cursor: slide what is inside each eye opening, pinned at the lids
+        vec2 p = vec2(uv.x * ${IMG_W}.0, (1.0 - uv.y) * ${IMG_H}.0);
+        vec2 o = vec2(0.0);
+        float r1 = length((p - vec2(405.0, 536.0)) / vec2(74.0, 31.0));
+        float r2 = length((p - vec2(675.0, 533.0)) / vec2(74.0, 31.0));
+        o += uLook * (1.0 - smoothstep(0.42, 1.0, r1));
+        o += uLook * (1.0 - smoothstep(0.42, 1.0, r2));
+        p -= o;
+        uv = vec2(p.x / ${IMG_W}.0, 1.0 - p.y / ${IMG_H}.0);
         #endif
-        float l = 0.80 + 0.2 * dot(normalize(vWN), normalize(vec3(0.35,0.55,0.75)));
-        col *= l * mix(1.0, 0.5, clamp(down,0.0,1.0));
-        float fade = smoothstep(-0.5, -0.86, vP.y);
-        col = mix(col, uBg, fade);
+        vec3 col = texture2D(tC, uv).rgb;
+        float l = 0.9 + 0.12 * dot(normalize(vWN), normalize(vec3(0.35, 0.5, 0.8)));
+        col *= l;
+        col = mix(col, uBg, smoothstep(-0.48, -0.84, vP.y));
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
   });
-  headMesh = new THREE.Mesh(g, params.get('debug') === 'normals' ? new THREE.MeshNormalMaterial() : headMat);
-  headMesh.frustumCulled = false;
-  headGroup.add(headMesh);
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
+function makeHead(tF, tS, dF, dS) {
+  cards.front = buildCard({ col: tF, dep: dF, mirror: false, cx: 543, cy: 533, S: 0.62, ref: 0.78, bulge: 0.1, rx: 0.42, eyes: true });
+  headMat = cards.front.material;
+  headGroup.add(cards.front);
+  // profile: mirrored so the nose points the way the camera turns; its card faces +X
+  cards.side = buildCard({ col: tS, dep: dS, mirror: true, cx: 596, cy: 530, S: 0.5, ref: 0.6, bulge: 0, rx: 1 });
+  const sg = new THREE.Group(); sg.rotation.y = Math.PI / 2; sg.position.x = 0.02; sg.add(cards.side);
+  headGroup.add(sg);
+  cards.sideGroup = sg;
+  headGroup.updateMatrixWorld(true);
+}
+
+// Stickers are flat die-cut cards seated on the relief: the card's tilt is fitted to five
+// surface hits under it (so it lies on the cheek or forehead), then nudged toward the viewer
+// so it stays readable. Drawn on top of the portrait, so hair bumps never cut through it.
 function placeStickers() {
   const root = new THREE.Group(); headGroup.add(root);
   const dummy = new THREE.Object3D();
+  const hitAt = (target, o, d) => { raycaster.set(o, d); const h = raycaster.intersectObject(target)[0]; return h ? h.point : null; };
   for (const def of stickers) {
     const tex = stickerTex[def.id]; if (!tex) continue;
     const iw = tex.image.width, ih = tex.image.height;
-    let o, d;
-    if (def.view === 'front') { o = new THREE.Vector3(def.a, def.b, 3); d = new THREE.Vector3(0, 0, -1); }
-    else if (def.view === 'right') { o = new THREE.Vector3(3, def.b, def.a); d = new THREE.Vector3(-1, 0, 0); }
-    else { o = new THREE.Vector3(-3, def.b, def.a); d = new THREE.Vector3(1, 0, 0); }
-    raycaster.set(o, d);
-    const hit = raycaster.intersectObject(headMesh)[0];
-    if (!hit) { console.warn('sticker missed head:', def.id); continue; }
-    const p = hit.point.clone();
-    // smooth normal: blend the three vertex normals at the hit point
-    const nA = headMesh.geometry.attributes.normal, pA = headMesh.geometry.attributes.position, f = hit.face;
-    const va = new THREE.Vector3().fromBufferAttribute(pA, f.a), vb = new THREE.Vector3().fromBufferAttribute(pA, f.b), vc = new THREE.Vector3().fromBufferAttribute(pA, f.c);
-    const na = new THREE.Vector3().fromBufferAttribute(nA, f.a), nb = new THREE.Vector3().fromBufferAttribute(nA, f.b), nc = new THREE.Vector3().fromBufferAttribute(nA, f.c);
-    const n = new THREE.Vector3(); THREE.Triangle.getInterpolation(p, va, vb, vc, na, nb, nc, n); n.normalize();
+    const w = def.w, h = w * ih / iw;
+    let o, d, U, V;
+    if (def.view === 'front') { o = new THREE.Vector3(def.a, def.b, 3); d = new THREE.Vector3(0, 0, -1); U = new THREE.Vector3(1, 0, 0); }
+    else { o = new THREE.Vector3(3, def.b, def.a); d = new THREE.Vector3(-1, 0, 0); U = new THREE.Vector3(0, 0, -1); }
+    V = new THREE.Vector3(0, 1, 0);
+    const target = def.view === 'front' ? cards.front : cards.side;
+    const c = hitAt(target, o, d);
+    if (!c) { console.warn('sticker missed head:', def.id); continue; }
+    const sU = w * 0.4, sV = h * 0.4;
+    const pR = hitAt(target, o.clone().addScaledVector(U, sU), d) || c, pL = hitAt(target, o.clone().addScaledVector(U, -sU), d) || c;
+    const pT = hitAt(target, o.clone().addScaledVector(V, sV), d) || c, pB = hitAt(target, o.clone().addScaledVector(V, -sV), d) || c;
+    const n = new THREE.Vector3().crossVectors(pR.clone().sub(pL), pT.clone().sub(pB)).normalize();
+    if (n.dot(d) > 0) n.negate();
+    n.lerp(d.clone().negate(), 0.5).normalize();
+    const p = c.clone().add(pR).add(pL).add(pT).add(pB).multiplyScalar(0.2);
+    p.z = Math.max(p.z, c.z); p.addScaledVector(n, 0.012);
     dummy.position.copy(p); dummy.up.set(0, 1, 0); dummy.lookAt(p.clone().add(n));
     dummy.rotateZ(THREE.MathUtils.degToRad(def.roll || 0));
-    const eul = new THREE.Euler().setFromQuaternion(dummy.quaternion, 'XYZ');
-    const w = def.w, h = w * ih / iw;
-    const geo = new DecalGeometry(headMesh, p, eul, new THREE.Vector3(w, h, 0.34));
-    geo.computeBoundingBox();
-    const c = new THREE.Vector3(); geo.boundingBox.getCenter(c);
-    geo.translate(-c.x, -c.y, -c.z);
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex, emissiveMap: tex, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.62,
-      transparent: true, roughness: 0.34, metalness: 0, envMapIntensity: 0.7,
-      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, depthWrite: false, alphaTest: 0.02,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(c); mesh.scale.setScalar(0.0001); mesh.visible = false; mesh.renderOrder = 2;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, alphaTest: 0.02 });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.position.copy(p); mesh.scale.setScalar(0.0001); mesh.visible = false; mesh.renderOrder = 3;
     root.add(mesh);
-    const order = stickers.filter(o => o.on === def.on).indexOf(def);
-    decals.push({ def, mesh, mat, s: 0, v: 0, on: false, wait: -1, order, spin: (order % 2 ? 1 : -1) * 0.22, p: p.clone(), n: n.clone() });
+    const order = stickers.filter(x => x.on === def.on).indexOf(def);
+    decals.push({ def, mesh, mat, q0: dummy.quaternion.clone(), s: 0, v: 0, on: false, wait: -1, order, spin: (order % 2 ? 1 : -1) * 0.22, p: p.clone(), n: n.clone() });
   }
 }
 
@@ -209,6 +265,7 @@ function sampleBeat(bf) {
   const i = Math.min(n - 2, Math.floor(bf)), f = bf - i, e = ease(f);
   const A = beats[i], B = beats[i + 1], o = {};
   for (const k of ['yaw', 'pitch', 'dist', 'tx', 'ty', 'tz', 'sx', 'fov']) o[k] = lerp(A[k], B[k], e);
+  o.mDist = lerp(A.mDist || 1, B.mDist || 1, e); o.mTy = lerp(A.mTy || 0, B.mTy || 0, e);
   cA.set(A.bg); cB.set(B.bg); bgNow.copy(cA).lerp(cB, e);
   cA.set(A.ink); cB.set(B.ink); inkNow.copy(cA).lerp(cB, e);
   return o;
@@ -221,7 +278,7 @@ const backType = $('#back-type span');
 const dots = $$('#dots li');
 const root = document.documentElement;
 const clock = new THREE.Timer();
-const tmpV = new THREE.Vector3(), tmpD = new THREE.Vector3();
+const tmpV = new THREE.Vector3(), tmpD = new THREE.Vector3(), tmpE = new THREE.Vector3();
 let curFov = 0;
 
 function frame(ts) {
@@ -236,11 +293,11 @@ function frame(ts) {
   const cam = sampleBeat(bfS);
   const aspect = innerWidth / innerHeight;
   let { yaw, pitch, dist, tx, ty, tz, sx } = cam;
-  if (aspect < 0.9) { dist *= 1.65; sx *= 0; tz *= 0.35; ty -= 0.3; }
+  if (aspect < 0.9) { dist *= 1.65 * cam.mDist; sx *= 0; tz *= 0.35; ty -= 0.3 - cam.mTy; }
   else if (aspect < 1.3) { dist *= 1.2; sx *= 0.6; }
   else sx *= clamp(aspect / 1.78, 0.8, 1.15) * clamp(dist / 2.5, 0.75, 1.4);
   dist *= lerp(1.35, 1, ie);
-  yaw += lerp(-0.5, 0, ie);
+  yaw += lerp(-0.22, 0, ie);
   if (cam.fov !== curFov) { camera.fov = cam.fov; curFov = cam.fov; camera.updateProjectionMatrix(); }
   tx -= Math.cos(yaw) * sx; tz += Math.sin(yaw) * sx;
   const cp = Math.cos(pitch);
@@ -249,7 +306,7 @@ function frame(ts) {
 
   smx += (mx - smx) * (1 - Math.exp(-dt * 4)); smy += (my - smy) * (1 - Math.exp(-dt * 4));
   const close = clamp(1 - (3.2 - dist) / 2.2, 0, 1);
-  pivot.rotation.y = smx * 0.2 * (1 - close * 0.6) + Math.sin(t * 0.6) * 0.025;
+  pivot.rotation.y = smx * 0.1 * (1 - close * 0.6) + Math.sin(t * 0.6) * 0.025;
   pivot.rotation.x = smy * 0.07 * (1 - close * 0.6) + Math.sin(t * 0.8 + 1) * 0.008;
   pivot.position.y = -0.42 + Math.sin(t * 1.4) * 0.004;
 
@@ -257,7 +314,18 @@ function frame(ts) {
   const bgHex = '#' + bgNow.getHexString();
   document.body.style.background = bgHex;
   root.style.setProperty('--fg', '#' + inkNow.getHexString());
-  if (headMat) headMat.uniforms.uBg.value.copy(bgNow);
+  if (headMat) {
+    cards.front.material.uniforms.uBg.value.copy(bgNow); cards.side.material.uniforms.uBg.value.copy(bgNow);
+    // which portrait: the profile takes over as the camera swings past ~40 degrees
+    const yawNow = yaw + pivot.rotation.y;
+    const sv = smoother(clamp((yawNow - 0.62) / 0.36, 0, 1));
+    cards.side.material.uniforms.uVis.value = sv; cards.front.material.uniforms.uVis.value = 1 - sv;
+    cards.front.visible = sv < 0.999; cards.side.visible = sv > 0.001;
+    // eyes: aim at the cursor relative to where the eyes are on screen
+    tmpE.set(0, 0, 0.3); headGroup.localToWorld(tmpE); tmpE.project(camera);
+    look.set(clamp((mx - tmpE.x) * 1.1, -1, 1) * 12, clamp((my + tmpE.y) * 1.1, -1, 1) * 5);
+    lookS.lerp(look, 1 - Math.exp(-dt * 9));
+  }
   document.querySelector('meta[name=theme-color]').setAttribute('content', bgHex);
 
   // hero back type
@@ -293,7 +361,7 @@ function frame(ts) {
     d.mesh.visible = s > 0.002;
     d.mesh.scale.setScalar(Math.max(0.0001, 0.55 + 0.45 * Math.min(s, 1.2)) * (s > 0.002 ? 1 : 0.0001));
     d.mat.opacity = clamp(s * 1.7, 0, 1);
-    d.mesh.quaternion.setFromAxisAngle(d.n, (1 - clamp(s, 0, 1.2)) * d.spin);
+    d.mesh.quaternion.setFromAxisAngle(d.n, (1 - clamp(s, 0, 1.2)) * d.spin).multiply(d.q0);
   }
 
   // nav dots + section classes
@@ -328,15 +396,15 @@ $$('a[href^="#"]').forEach(a => a.addEventListener('click', ev => {
 /* ---------- boot ---------- */
 (async () => {
   try {
-    const [data, tF, tS] = await Promise.all([headData, frontTex, sideTex]);
+    const [tF, tS, dF, dS] = await Promise.all([frontTex, sideTex, frontDep, sideDep]);
     await Promise.all(stickerLoads);
-    makeHead(data, tF, tS);
+    makeHead(tF, tS, dF, dS);
     placeStickers();
     resize();
     window.addEventListener('load', measure);
     setTimeout(measure, 400);
     $('#loader').classList.add('done');
-    window.__gp = { ready: true, head: headMesh, cam: camera, decals: decals.length, centers: () => centers, setBeat: (b) => { location.search = '?beat=' + b; }, state: () => ({ bf: bfS, target: beatFloat(), decals: decals.map(d => [d.def.id, +d.s.toFixed(2)]) }) };
+    window.__gp = { ready: true, cards, cam: camera, decals: decals.length, centers: () => centers, setBeat: (b) => { location.search = '?beat=' + b; }, state: () => ({ bf: bfS, target: beatFloat(), decals: decals.map(d => [d.def.id, +d.s.toFixed(2)]) }) };
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);
