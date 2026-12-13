@@ -27,6 +27,7 @@ $('#portfolio-label').textContent = content.portfolioLabel;
 $('#c-mail').href = `mailto:${content.contact.email}`; $('#c-mail').textContent = content.contact.email;
 $('#c-phone').href = `tel:${content.contact.phone.replace(/\s/g, '')}`; $('#c-phone').textContent = content.contact.phone;
 $('#c-li').href = content.contact.linkedin;
+$('#c-be').href = content.contact.behance;
 $$('.copy > *, .copy li').forEach(el => el.classList.add('rv'));
 
 /* ---------- scene ---------- */
@@ -175,7 +176,8 @@ function placeStickers() {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(c); mesh.scale.setScalar(0.0001); mesh.visible = false; mesh.renderOrder = 2;
     root.add(mesh);
-    decals.push({ def, mesh, s: 0, v: 0, on: false, p: p.clone(), n: n.clone() });
+    const order = stickers.filter(o => o.on === def.on).indexOf(def);
+    decals.push({ def, mesh, mat, s: 0, v: 0, on: false, wait: -1, order, spin: (order % 2 ? 1 : -1) * 0.22, p: p.clone(), n: n.clone() });
   }
 }
 
@@ -266,20 +268,32 @@ function frame(ts) {
   // stickers
   headGroup.updateWorldMatrix(true, false);
   tmpV.copy(camera.position); headGroup.worldToLocal(tmpV);
+  // Each sticker lives only inside its section's beat window. Enter: soft spring with one gentle
+  // overshoot, staggered 70 ms, fading in and settling its roll. Exit: critically damped, no bounce.
   for (const d of decals) {
     tmpD.copy(tmpV).sub(d.p).normalize();
     const facing = d.n.dot(tmpD);
-    const visible = d.on ? facing > 0.22 : facing > 0.42;
-    const want = bfS >= d.def.at - 0.35 && intro > (d.def.at < 0 ? 0.55 : 0.2) && visible;
-    if (want && !d.on) { d.on = true; d.v = 0; }
-    if (d.on && (!visible || bfS < d.def.at - 0.7)) { d.on = false; }
+    const [a0, a1] = d.def.on;
+    const inWin = d.on ? (bfS >= a0 - 0.06 && bfS <= a1 + 0.06) : (bfS >= a0 && bfS <= a1);
+    const visible = d.on ? facing > 0.2 : facing > 0.38;
+    const want = inWin && visible && intro > 0.2;
+    if (want && !d.on) {
+      if (d.wait < 0) d.wait = d.order * 0.07;
+      d.wait -= dt;
+      if (d.wait <= 0) { d.on = true; d.wait = -1; }
+    } else if (!want) {
+      d.wait = -1;
+      if (d.on) d.on = false;
+    }
     const goal = d.on ? 1 : 0;
-    const k = 190, c = 12;
+    const k = d.on ? 120 : 95, c = d.on ? 13 : 2 * Math.sqrt(95);
     d.v += ((goal - d.s) * k - d.v * c) * dt; d.s += d.v * dt;
     if (d.s < 0.0005 && !d.on) { d.s = 0; d.v = 0; }
     const s = Math.max(0, d.s);
     d.mesh.visible = s > 0.002;
-    d.mesh.scale.setScalar(Math.max(0.0001, s));
+    d.mesh.scale.setScalar(Math.max(0.0001, 0.55 + 0.45 * Math.min(s, 1.2)) * (s > 0.002 ? 1 : 0.0001));
+    d.mat.opacity = clamp(s * 1.7, 0, 1);
+    d.mesh.quaternion.setFromAxisAngle(d.n, (1 - clamp(s, 0, 1.2)) * d.spin);
   }
 
   // nav dots + section classes

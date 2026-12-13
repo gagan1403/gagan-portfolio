@@ -35,7 +35,6 @@ a{color:inherit}
 .copy{max-width:min(520px,42vw);pointer-events:auto;will-change:transform,opacity}
 .sec.center .copy{max-width:900px}
 .eyebrow{font-weight:700;font-size:.78rem;letter-spacing:.22em;text-transform:uppercase;margin-bottom:1.1em;display:inline-flex;align-items:center;gap:.8em}
-.eyebrow:before{content:"";width:1.9em;height:3px;background:var(--accent);border-radius:3px}
 h2{font-family:var(--display);font-variation-settings:'opsz' 144,'SOFT' 100,'WONK' 1;font-weight:800;font-size:clamp(2.1rem,4.6vw,4.4rem);line-height:.98;letter-spacing:-.025em;margin-bottom:.55em}
 h2 em{font-style:italic;font-weight:900;color:var(--accent)}
 #work h2 em{color:var(--yellow)}
@@ -54,9 +53,9 @@ h2 em{font-style:italic;font-weight:900;color:var(--accent)}
 @keyframes cue{0%{transform:scaleY(0)}60%{transform:scaleY(1)}100%{transform:scaleY(1);opacity:0}}
 
 .timeline{list-style:none;position:relative;margin:1.4em 0 0;padding-left:34px}
-.timeline:before{content:"";position:absolute;left:8px;top:8px;bottom:8px;width:3px;background:currentColor;opacity:.85;border-radius:3px}
+.timeline:before{content:"";position:absolute;left:10px;transform:translateX(-50%);top:8px;bottom:8px;width:3px;background:currentColor;opacity:.85;border-radius:3px}
 .timeline li{position:relative;margin-bottom:1.6em}
-.timeline li:before{content:"";position:absolute;left:-34px;top:.28em;width:19px;height:19px;border-radius:50%;background:var(--paper);border:3px solid currentColor}
+.timeline li:before{content:"";position:absolute;left:-24px;transform:translateX(-50%);top:.28em;width:20px;height:20px;border-radius:50%;background:var(--paper);border:3px solid currentColor}
 .timeline .when{font-weight:600;font-size:.9rem;opacity:.75;display:block}
 .timeline .what{font-weight:700;font-size:clamp(1.25rem,2vw,1.85rem);line-height:1.1;letter-spacing:-.02em;display:block;margin:.15em 0}
 .timeline .sub{font-style:italic;opacity:.85;display:block}
