@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gagan — Graphic Designer</title>
+<meta name="description" content="Gagan is a graphic designer helping businesses build and strengthen their visual identity. Branding, social, posters, motion.">
+<meta name="theme-color" content="#f4c9a8">
+<meta property="og:title" content="Gagan — Graphic Designer">
+<meta property="og:description" content="Brands, taken from offline to online.">
+<meta property="og:type" content="website">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<div id="loader" aria-live="polite"><div class="ld-card"><span class="ld-dot"></span><b>Sticking things on…</b><i id="ld-pct">0%</i></div></div>
+
+<div id="back-type" aria-hidden="true"><span>GAGAN</span></div>
+<canvas id="stage" aria-label="A clay portrait of Gagan covered in stickers. Scroll to move the camera closer to each one."></canvas>
+
+<header id="nav">
+  <a class="logo" href="#hero" aria-label="Gagan, home">Gagan<span>.</span></a>
+  <nav aria-label="Sections">
+    <a href="#about">About</a><a href="#education">Education</a><a href="#skills">Skills</a><a href="#work">Work</a>
+    <a class="cta" href="#contact">Hire me</a>
+  </nav>
+</header>
+
+<ol id="dots" aria-hidden="true"><li></li><li></li><li></li><li></li><li></li><li></li></ol>
+
+<main id="story">
+  <section id="hero" class="sec" data-beat="0">
+    <div class="hero-meta">
+      <p class="eyebrow">Portfolio 2026</p>
+      <h1 class="sr-only">Gagan — Graphic Designer</h1>
+      <p class="hero-title">Graphic<br>Designer</p>
+      <p class="hero-motto" id="motto"></p>
+    </div>
+    <div class="scroll-cue"><span>Scroll</span><i></i></div>
+  </section>
+
+  <section id="about" class="sec right" data-beat="1">
+    <div class="copy">
+      <p class="eyebrow">About me</p>
+      <h2>Hi, I design <em>brands</em> that show up.</h2>
+      <div id="about-text"></div>
+    </div>
+  </section>
+
+  <section id="education" class="sec right" data-beat="2">
+    <div class="copy">
+      <p class="eyebrow">Education</p>
+      <h2>Where I learned the <em>craft</em>.</h2>
+      <ol class="timeline" id="edu-list"></ol>
+    </div>
+  </section>
+
+  <section id="skills" class="sec left" data-beat="3">
+    <div class="copy">
+      <p class="eyebrow">Skills &amp; tools</p>
+      <h2>What I <em>make</em>, and what I make it with.</h2>
+      <ul class="chips" id="skill-list"></ul>
+      <p class="mini">Tools</p>
+      <ul class="chips light" id="tool-list"></ul>
+    </div>
+  </section>
+
+  <section id="work" class="sec left" data-beat="4">
+    <div class="copy">
+      <p class="eyebrow">Work</p>
+      <h2>Where I have been <em>working</em>.</h2>
+      <ol class="timeline" id="work-list"></ol>
+      <a class="big-btn" id="portfolio-btn" target="_blank" rel="noopener">
+        <span id="portfolio-label"></span><i>↗</i>
+      </a>
+    </div>
+  </section>
+
+  <section id="contact" class="sec right" data-beat="5">
+    <div class="copy">
+      <p class="eyebrow">Contact me</p>
+      <h2>Let’s work <em>together</em>.</h2>
+      <div class="contact-row">
+        <a id="c-mail"></a>
+        <a id="c-phone"></a>
+        <a id="c-li" target="_blank" rel="noopener">LinkedIn ↗</a>
+      </div>
+    </div>
+    <footer>© 2026 Gagan Satsangi</footer>
+  </section>
+</main>
+
+<div id="grain" aria-hidden="true"></div>
+<div id="vignette" aria-hidden="true"></div>
+</body>
+</html>
